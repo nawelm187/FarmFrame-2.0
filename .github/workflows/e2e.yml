@@ -1,0 +1,30 @@
+name: E2E (browser flows)
+# Opens the real build in a browser and walks the main flows with synthetic data (e2e/run.mjs). It runs on its own and does NOT block the deploy:
+# a red mark here means "look at the flows", not "the site is down". Failure screenshots are kept as an artifact.
+on: { push: { branches: [main] }, pull_request: {}, workflow_dispatch: {} }
+permissions: { contents: read }
+concurrency: { group: "e2e-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      # Installed without touching package.json or the lock file, so nothing else depends on it.
+      - run: npm install --no-save playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - name: Serve the build
+        run: |
+          npx vite preview --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/ > /dev/null && exit 0; sleep 1; done
+          cat preview.log; exit 1
+      - run: node e2e/run.mjs
+        env: { E2E_BASE_URL: "http://localhost:4173/", E2E_SHOTS: "e2e-artifacts" }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: e2e-screenshots, path: e2e-artifacts, if-no-files-found: ignore }
